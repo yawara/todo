@@ -1,0 +1,15 @@
+.omx/
+.codex/*
+!.codex/agents/
+!.codex/agents/**
+!.codex/skills/
+!.codex/skills/**
+.codex/skills/.system/**
+!.codex/prompts/
+!.codex/prompts/**
+target/
+frontend/node_modules/
+frontend/dist/
+*.db
+*.db-shm
+*.db-wal

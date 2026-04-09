@@ -1,0 +1,60 @@
+import type { Todo } from "./types";
+
+async function parseResponse<T>(response: Response): Promise<T> {
+  if (!response.ok) {
+    let message = "Request failed.";
+    try {
+      const body = (await response.json()) as { error?: string };
+      if (body.error) {
+        message = body.error;
+      }
+    } catch {
+      // Ignore JSON parsing errors and keep the fallback message.
+    }
+
+    throw new Error(message);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  return (await response.json()) as T;
+}
+
+export async function fetchTodos(): Promise<Todo[]> {
+  const response = await fetch("/api/todos");
+  return parseResponse<Todo[]>(response);
+}
+
+export async function createTodo(title: string): Promise<Todo> {
+  const response = await fetch("/api/todos", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ title })
+  });
+  return parseResponse<Todo>(response);
+}
+
+export async function updateTodo(
+  id: number,
+  payload: Partial<Pick<Todo, "title" | "completed">>,
+): Promise<Todo> {
+  const response = await fetch(`/api/todos/${id}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(payload)
+  });
+  return parseResponse<Todo>(response);
+}
+
+export async function deleteTodo(id: number): Promise<void> {
+  const response = await fetch(`/api/todos/${id}`, {
+    method: "DELETE"
+  });
+  await parseResponse<void>(response);
+}
