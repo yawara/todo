@@ -10,11 +10,21 @@ import {
   clearCompletedTodos,
   createTodo,
   deleteTodo,
+  fetchHistory,
   fetchTodos,
+  undoHistory,
   updateAllTodos,
   updateTodo
 } from "./api";
-import type { Todo, TodoFilter } from "./types";
+import type { HistorySummary, Todo, TodoFilter, TodoPriority } from "./types";
+
+const FILTERS: TodoFilter[] = ["all", "active", "completed"];
+const FILTER_HASHES: Record<TodoFilter, string> = {
+  all: "#/",
+  active: "#/active",
+  completed: "#/completed"
+};
+const PRIORITY_OPTIONS: TodoPriority[] = ["high", "medium", "low"];
 
 export function getVisibleTodos(todos: Todo[], filter: TodoFilter): Todo[] {
   switch (filter) {
@@ -27,22 +37,20 @@ export function getVisibleTodos(todos: Todo[], filter: TodoFilter): Todo[] {
   }
 }
 
-const FILTERS: TodoFilter[] = ["all", "active", "completed"];
-const FILTER_HASHES: Record<TodoFilter, string> = {
-  all: "#/",
-  active: "#/active",
-  completed: "#/completed"
-};
-
 export default function App() {
   const [todos, setTodos] = useState<Todo[]>([]);
+  const [history, setHistory] = useState<HistorySummary[]>([]);
   const [newTitle, setNewTitle] = useState("");
+  const [newPriority, setNewPriority] = useState<TodoPriority>("medium");
+  const [newDueDate, setNewDueDate] = useState("");
   const [filter, setFilter] = useState<TodoFilter>(() => getFilterFromCurrentHash());
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
+  const [editingPriority, setEditingPriority] = useState<TodoPriority>("medium");
+  const [editingDueDate, setEditingDueDate] = useState("");
   const editingInputRef = useRef<HTMLInputElement | null>(null);
   const blurActionRef = useRef<"save" | "cancel" | "delete" | null>(null);
   const todosRef = useRef<Todo[]>([]);
@@ -53,21 +61,32 @@ export default function App() {
     let active = true;
 
     void (async () => {
-      try {
-        const nextTodos = await fetchTodos();
-        if (active) {
-          setTodos(nextTodos);
-          setError(null);
-        }
-      } catch (caughtError) {
-        if (active) {
-          setError(getErrorMessage(caughtError));
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
-        }
+      const [todosResult, historyResult] = await Promise.allSettled([
+        fetchTodos(),
+        fetchHistory()
+      ]);
+
+      if (!active) {
+        return;
       }
+
+      if (todosResult.status === "fulfilled") {
+        setTodos(todosResult.value);
+      }
+
+      if (historyResult.status === "fulfilled") {
+        setHistory(historyResult.value);
+      }
+
+      if (todosResult.status === "rejected") {
+        setError(getErrorMessage(todosResult.reason));
+      } else if (historyResult.status === "rejected") {
+        setError("Todos loaded, but recent history failed to load.");
+      } else {
+        setError(null);
+      }
+
+      setLoading(false);
     })();
 
     return () => {
@@ -103,9 +122,15 @@ export default function App() {
     setError(null);
 
     try {
-      const createdTodo = await createTodo(newTitle);
-      setTodos((current) => [createdTodo, ...current]);
+      await createTodo({
+        title: newTitle,
+        priority: newPriority,
+        due_date: normalizeDueDateInput(newDueDate)
+      });
       setNewTitle("");
+      setNewPriority("medium");
+      setNewDueDate("");
+      await refreshTodosAndHistory("Todo created, but refreshing the latest data failed.");
     } catch (caughtError) {
       setError(getErrorMessage(caughtError));
     } finally {
@@ -117,10 +142,10 @@ export default function App() {
     setError(null);
 
     try {
-      const updatedTodo = await updateTodo(todo.id, {
+      await updateTodo(todo.id, {
         completed: !todo.completed
       });
-      mergeTodo(updatedTodo);
+      await refreshTodosAndHistory("Todo updated, but refreshing the latest data failed.");
     } catch (caughtError) {
       setError(getErrorMessage(caughtError));
     }
@@ -131,10 +156,10 @@ export default function App() {
 
     try {
       await deleteTodo(id);
-      setTodos((current) => current.filter((todo) => todo.id !== id));
       if (editingId === id) {
         cancelEditing();
       }
+      await refreshTodosAndHistory("Todo deleted, but refreshing the latest data failed.");
     } catch (caughtError) {
       setError(getErrorMessage(caughtError));
     }
@@ -145,26 +170,34 @@ export default function App() {
     blurActionRef.current = null;
     setEditingId(todo.id);
     setEditingTitle(todo.title);
+    setEditingPriority(todo.priority);
+    setEditingDueDate(todo.due_date ?? "");
   }
 
   function cancelEditing() {
     setEditingId(null);
     setEditingTitle("");
+    setEditingPriority("medium");
+    setEditingDueDate("");
   }
 
-  async function saveEditing(id: number, nextTitle = editingTitle) {
+  async function saveEditing(id: number) {
     setError(null);
 
-    const normalizedTitle = normalizeTitle(nextTitle);
+    const normalizedTitle = normalizeTitle(editingTitle);
     if (normalizedTitle === null) {
       setError("Todo title cannot be empty.");
       return;
     }
 
     try {
-      const updatedTodo = await updateTodo(id, { title: normalizedTitle });
-      mergeTodo(updatedTodo);
+      await updateTodo(id, {
+        title: normalizedTitle,
+        priority: editingPriority,
+        due_date: normalizeDueDateInput(editingDueDate) ?? null
+      });
       cancelEditing();
+      await refreshTodosAndHistory("Todo updated, but refreshing the latest data failed.");
     } catch (caughtError) {
       setError(getErrorMessage(caughtError));
     }
@@ -181,6 +214,7 @@ export default function App() {
     try {
       const updatedTodos = await updateAllTodos({ completed: nextCompleted });
       replaceTodos(updatedTodos);
+      await refreshHistory("Todos updated, but loading history failed.");
     } catch (caughtError) {
       setError(getErrorMessage(caughtError));
     }
@@ -196,6 +230,7 @@ export default function App() {
     try {
       await clearCompletedTodos();
       replaceTodos(todosRef.current.filter((todo) => !todo.completed));
+      await refreshHistory("Completed todos were cleared, but loading history failed.");
 
       try {
         const remainingTodos = await fetchTodos();
@@ -203,6 +238,18 @@ export default function App() {
       } catch {
         setError("Completed todos were cleared, but refreshing the list failed.");
       }
+    } catch (caughtError) {
+      setError(getErrorMessage(caughtError));
+    }
+  }
+
+  async function handleUndo(entryId: number) {
+    setError(null);
+
+    try {
+      const response = await undoHistory(entryId);
+      replaceTodos(response.todos);
+      setHistory(response.history);
     } catch (caughtError) {
       setError(getErrorMessage(caughtError));
     }
@@ -217,12 +264,12 @@ export default function App() {
   }
 
   function handleEditKeyDown(
-    event: KeyboardEvent<HTMLInputElement>,
-    todo: Todo,
+    event: KeyboardEvent<HTMLInputElement | HTMLSelectElement>,
+    todoId: number
   ) {
     if (event.key === "Enter") {
       event.preventDefault();
-      void saveEditing(todo.id, event.currentTarget.value);
+      void saveEditing(todoId);
       return;
     }
 
@@ -233,26 +280,56 @@ export default function App() {
     }
   }
 
-  function handleEditBlur(event: FocusEvent<HTMLInputElement>, todoId: number) {
-    const pendingAction =
-      blurActionRef.current ?? getEditAction(event.relatedTarget);
+  function handleEditFieldsBlur(
+    event: FocusEvent<HTMLDivElement>,
+    todoId: number
+  ) {
+    if (
+      event.relatedTarget instanceof Node &&
+      event.currentTarget.contains(event.relatedTarget)
+    ) {
+      return;
+    }
+
+    const pendingAction = blurActionRef.current ?? getEditAction(event.relatedTarget);
 
     if (pendingAction !== null) {
       blurActionRef.current = null;
       return;
     }
 
-    void saveEditing(todoId, event.currentTarget.value);
+    void saveEditing(todoId);
   }
 
   function markBlurAction(action: "save" | "cancel" | "delete") {
     blurActionRef.current = action;
   }
 
-  function mergeTodo(updatedTodo: Todo) {
-    setTodos((current) =>
-      current.map((todo) => (todo.id === updatedTodo.id ? updatedTodo : todo)),
-    );
+  async function refreshHistory(failureMessage: string) {
+    try {
+      setHistory(await fetchHistory());
+    } catch {
+      setError(failureMessage);
+    }
+  }
+
+  async function refreshTodosAndHistory(failureMessage: string) {
+    const [todosResult, historyResult] = await Promise.allSettled([
+      fetchTodos(),
+      fetchHistory()
+    ]);
+
+    if (todosResult.status === "fulfilled") {
+      setTodos(todosResult.value);
+    }
+
+    if (historyResult.status === "fulfilled") {
+      setHistory(historyResult.value);
+    }
+
+    if (todosResult.status === "rejected" || historyResult.status === "rejected") {
+      setError(failureMessage);
+    }
   }
 
   function replaceTodos(nextTodos: Todo[]) {
@@ -276,7 +353,7 @@ export default function App() {
         </header>
 
         <form className="create-form" onSubmit={handleCreate}>
-          <label className="field">
+          <label className="field field-span">
             <span className="field-label">New task</span>
             <input
               name="title"
@@ -286,6 +363,32 @@ export default function App() {
               autoComplete="off"
             />
           </label>
+
+          <label className="field">
+            <span className="field-label">Priority</span>
+            <select
+              aria-label="Priority"
+              value={newPriority}
+              onChange={(event) => setNewPriority(event.target.value as TodoPriority)}
+            >
+              {PRIORITY_OPTIONS.map((priority) => (
+                <option key={priority} value={priority}>
+                  {formatPriority(priority)}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="field">
+            <span className="field-label">Due date</span>
+            <input
+              aria-label="Due date"
+              type="date"
+              value={newDueDate}
+              onChange={(event) => setNewDueDate(event.target.value)}
+            />
+          </label>
+
           <button type="submit" disabled={submitting}>
             {submitting ? "Adding..." : "Add todo"}
           </button>
@@ -320,6 +423,41 @@ export default function App() {
           ) : null}
         </div>
 
+        {history.length > 0 ? (
+          <section className="history-panel" aria-label="Recent activity">
+            <div className="history-header">
+              <h2>Recent activity</h2>
+              <p className="supporting-text">Only the latest action can be undone.</p>
+            </div>
+
+            <ul className="history-list">
+              {history.map((entry) => (
+                <li key={entry.id} className="history-item">
+                  <div>
+                    <p>{entry.summary}</p>
+                    <span className="history-meta">
+                      {entry.affected_count} {entry.affected_count === 1 ? "item" : "items"}
+                    </span>
+                  </div>
+
+                  <div className="history-actions">
+                    {entry.undone ? <span className="badge undone">Undone</span> : null}
+                    {entry.undoable ? (
+                      <button
+                        type="button"
+                        className="ghost"
+                        onClick={() => void handleUndo(entry.id)}
+                      >
+                        Undo latest action
+                      </button>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
         {error ? <p className="error-banner">{error}</p> : null}
 
         {loading ? <p className="status-message">Loading todos...</p> : null}
@@ -339,7 +477,10 @@ export default function App() {
             {visibleTodos.map((todo) => {
               const isEditing = editingId === todo.id;
               return (
-                <li key={todo.id} className={todo.completed ? "todo done" : "todo"}>
+                <li
+                  key={todo.id}
+                  className={isTodoOverdue(todo) ? "todo overdue" : todo.completed ? "todo done" : "todo"}
+                >
                   <label className="toggle">
                     <input
                       type="checkbox"
@@ -353,16 +494,62 @@ export default function App() {
 
                   <div className="todo-copy">
                     {isEditing ? (
-                      <input
-                        ref={editingInputRef}
-                        value={editingTitle}
-                        onChange={(event) => setEditingTitle(event.target.value)}
-                        onKeyDown={(event) => handleEditKeyDown(event, todo)}
-                        onBlur={(event) => handleEditBlur(event, todo.id)}
-                        aria-label={`Edit ${todo.title}`}
-                      />
+                      <div
+                        className="edit-fields"
+                        onBlur={(event) => handleEditFieldsBlur(event, todo.id)}
+                      >
+                        <input
+                          ref={editingInputRef}
+                          value={editingTitle}
+                          onChange={(event) => setEditingTitle(event.target.value)}
+                          onKeyDown={(event) => handleEditKeyDown(event, todo.id)}
+                          aria-label={`Edit ${todo.title}`}
+                        />
+
+                        <div className="edit-grid">
+                          <label className="field">
+                            <span className="field-label">Priority</span>
+                            <select
+                              aria-label={`Edit priority for ${todo.title}`}
+                              value={editingPriority}
+                              onChange={(event) =>
+                                setEditingPriority(event.target.value as TodoPriority)
+                              }
+                              onKeyDown={(event) => handleEditKeyDown(event, todo.id)}
+                            >
+                              {PRIORITY_OPTIONS.map((priority) => (
+                                <option key={priority} value={priority}>
+                                  {formatPriority(priority)}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label className="field">
+                            <span className="field-label">Due date</span>
+                            <input
+                              aria-label={`Edit due date for ${todo.title}`}
+                              type="date"
+                              value={editingDueDate}
+                              onChange={(event) => setEditingDueDate(event.target.value)}
+                            />
+                          </label>
+                        </div>
+                      </div>
                     ) : (
-                      <p>{todo.title}</p>
+                      <div className="todo-content">
+                        <p>{todo.title}</p>
+                        <div className="todo-meta">
+                          <span className={`badge priority ${todo.priority}`}>
+                            {formatPriority(todo.priority)}
+                          </span>
+                          {todo.due_date ? (
+                            <span className={isTodoOverdue(todo) ? "badge overdue" : "badge due-date"}>
+                              {formatDueDateLabel(todo)}
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
                     )}
                   </div>
 
@@ -439,8 +626,13 @@ function normalizeTitle(title: string): string | null {
   return trimmedTitle.length > 0 ? trimmedTitle : null;
 }
 
+function normalizeDueDateInput(dueDate: string): string | undefined {
+  const trimmedDueDate = dueDate.trim();
+  return trimmedDueDate.length > 0 ? trimmedDueDate : undefined;
+}
+
 function getEditAction(
-  relatedTarget: EventTarget | null,
+  relatedTarget: EventTarget | null
 ): "save" | "cancel" | "delete" | null {
   if (!(relatedTarget instanceof HTMLElement)) {
     return null;
@@ -452,6 +644,30 @@ function getEditAction(
   }
 
   return null;
+}
+
+function formatPriority(priority: TodoPriority): string {
+  return `${priority[0].toUpperCase()}${priority.slice(1)}`;
+}
+
+function formatDueDateLabel(todo: Todo): string {
+  if (!todo.due_date) {
+    return "";
+  }
+
+  return isTodoOverdue(todo) ? `Overdue: ${todo.due_date}` : `Due ${todo.due_date}`;
+}
+
+function isTodoOverdue(todo: Todo): boolean {
+  if (todo.completed || !todo.due_date) {
+    return false;
+  }
+
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+    now.getDate()
+  ).padStart(2, "0")}`;
+  return todo.due_date < today;
 }
 
 function getErrorMessage(error: unknown): string {

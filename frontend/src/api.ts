@@ -1,4 +1,4 @@
-import type { Todo } from "./types";
+import type { HistorySummary, Todo, UndoHistoryResponse } from "./types";
 
 async function parseResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
@@ -27,20 +27,26 @@ export async function fetchTodos(): Promise<Todo[]> {
   return parseResponse<Todo[]>(response);
 }
 
-export async function createTodo(title: string): Promise<Todo> {
+export async function createTodo(payload: {
+  title: string;
+  priority: Todo["priority"];
+  due_date?: string;
+}): Promise<Todo> {
   const response = await fetch("/api/todos", {
     method: "POST",
     headers: {
       "Content-Type": "application/json"
     },
-    body: JSON.stringify({ title })
+    body: JSON.stringify(payload)
   });
   return parseResponse<Todo>(response);
 }
 
 export async function updateTodo(
   id: number,
-  payload: Partial<Pick<Todo, "title" | "completed">>,
+  payload: Partial<Pick<Todo, "title" | "completed" | "priority">> & {
+    due_date?: string | null;
+  },
 ): Promise<Todo> {
   const response = await fetch(`/api/todos/${id}`, {
     method: "PATCH",
@@ -77,4 +83,16 @@ export async function clearCompletedTodos(): Promise<void> {
     method: "DELETE"
   });
   await parseResponse<void>(response);
+}
+
+export async function fetchHistory(): Promise<HistorySummary[]> {
+  const response = await fetch("/api/history");
+  return parseResponse<HistorySummary[]>(response);
+}
+
+export async function undoHistory(id: number): Promise<UndoHistoryResponse> {
+  const response = await fetch(`/api/history/${id}/undo`, {
+    method: "POST"
+  });
+  return parseResponse<UndoHistoryResponse>(response);
 }

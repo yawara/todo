@@ -23,7 +23,11 @@ async fn main() -> Result<()> {
         App::new()
             .wrap(Logger::default())
             .app_data(state.clone())
-            .service(web::scope("/api").configure(routes::todos::configure))
+            .service(
+                web::scope("/api")
+                    .configure(routes::todos::configure)
+                    .configure(routes::history::configure),
+            )
             .configure(routes::static_files::configure)
     })
     .bind(&config.bind_address)?

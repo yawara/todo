@@ -4,7 +4,10 @@ use actix_web::{App, body::to_bytes, http::StatusCode, test, web};
 use tempfile::TempDir;
 use todo_app::{
     AppState, config, db,
-    models::{CreateTodoPayload, Todo, UpdateAllTodosPayload, UpdateTodoPayload},
+    models::{
+        CreateTodoPayload, NullableDateUpdate, Todo, TodoPriority, UpdateAllTodosPayload,
+        UpdateTodoPayload,
+    },
     routes,
 };
 
@@ -21,6 +24,14 @@ async fn setup_state(frontend: Option<&Path>) -> (TempDir, web::Data<AppState>) 
     });
 
     (temp_dir, state)
+}
+
+fn create_todo_payload(title: &str) -> CreateTodoPayload {
+    CreateTodoPayload {
+        title: title.to_owned(),
+        priority: TodoPriority::Medium,
+        due_date: None,
+    }
 }
 
 #[actix_web::test]
@@ -52,9 +63,7 @@ async fn todo_crud_flow_and_restart_persistence_work() {
 
     let create_request = test::TestRequest::post()
         .uri("/api/todos")
-        .set_json(CreateTodoPayload {
-            title: "Write tests".to_owned(),
-        })
+        .set_json(create_todo_payload("Write tests"))
         .to_request();
     let created: Todo = test::call_and_read_body_json(&first_app, create_request).await;
     assert_eq!(created.title, "Write tests");
@@ -65,6 +74,8 @@ async fn todo_crud_flow_and_restart_persistence_work() {
         .set_json(UpdateTodoPayload {
             title: Some("Write better tests".to_owned()),
             completed: Some(true),
+            priority: None,
+            due_date: NullableDateUpdate::Missing,
         })
         .to_request();
     let updated: Todo = test::call_and_read_body_json(&first_app, update_request).await;
@@ -121,6 +132,8 @@ async fn create_rejects_empty_titles() {
         .uri("/api/todos")
         .set_json(CreateTodoPayload {
             title: "   ".to_owned(),
+            priority: TodoPriority::Medium,
+            due_date: None,
         })
         .to_request();
     let response = test::call_service(&app, request).await;
@@ -178,9 +191,7 @@ async fn patch_rejects_trimmed_empty_title() {
 
     let create_request = test::TestRequest::post()
         .uri("/api/todos")
-        .set_json(CreateTodoPayload {
-            title: "Keep me".to_owned(),
-        })
+        .set_json(create_todo_payload("Keep me"))
         .to_request();
     let created: Todo = test::call_and_read_body_json(&app, create_request).await;
 
@@ -189,6 +200,8 @@ async fn patch_rejects_trimmed_empty_title() {
         .set_json(UpdateTodoPayload {
             title: Some("   ".to_owned()),
             completed: None,
+            priority: None,
+            due_date: NullableDateUpdate::Missing,
         })
         .to_request();
     let response = test::call_service(&app, request).await;
@@ -208,17 +221,13 @@ async fn patch_collection_updates_completion_for_all_todos() {
 
     let first_request = test::TestRequest::post()
         .uri("/api/todos")
-        .set_json(CreateTodoPayload {
-            title: "First".to_owned(),
-        })
+        .set_json(create_todo_payload("First"))
         .to_request();
     let first: Todo = test::call_and_read_body_json(&app, first_request).await;
 
     let second_request = test::TestRequest::post()
         .uri("/api/todos")
-        .set_json(CreateTodoPayload {
-            title: "Second".to_owned(),
-        })
+        .set_json(create_todo_payload("Second"))
         .to_request();
     let second: Todo = test::call_and_read_body_json(&app, second_request).await;
 
@@ -259,17 +268,13 @@ async fn delete_completed_removes_only_completed_todos() {
 
     let keep_request = test::TestRequest::post()
         .uri("/api/todos")
-        .set_json(CreateTodoPayload {
-            title: "Keep active".to_owned(),
-        })
+        .set_json(create_todo_payload("Keep active"))
         .to_request();
     let keep: Todo = test::call_and_read_body_json(&app, keep_request).await;
 
     let remove_request = test::TestRequest::post()
         .uri("/api/todos")
-        .set_json(CreateTodoPayload {
-            title: "Remove completed".to_owned(),
-        })
+        .set_json(create_todo_payload("Remove completed"))
         .to_request();
     let remove: Todo = test::call_and_read_body_json(&app, remove_request).await;
 
@@ -278,6 +283,8 @@ async fn delete_completed_removes_only_completed_todos() {
         .set_json(UpdateTodoPayload {
             title: None,
             completed: Some(true),
+            priority: None,
+            due_date: NullableDateUpdate::Missing,
         })
         .to_request();
     let completed: Todo = test::call_and_read_body_json(&app, mark_completed_request).await;
@@ -325,4 +332,135 @@ async fn api_routes_return_json_not_html() {
     );
     let body = to_bytes(response.into_body()).await.expect("body");
     assert_eq!(body, "[]");
+}
+
+#[actix_web::test]
+async fn create_and_patch_support_planning_metadata() {
+    let (_temp_dir, state) = setup_state(None).await;
+    let app = test::init_service(
+        App::new()
+            .app_data(state)
+            .service(web::scope("/api").configure(routes::todos::configure))
+            .configure(routes::static_files::configure),
+    )
+    .await;
+
+    let create_request = test::TestRequest::post()
+        .uri("/api/todos")
+        .set_json(CreateTodoPayload {
+            title: "Plan release".to_owned(),
+            priority: TodoPriority::High,
+            due_date: Some("2026-04-11".to_owned()),
+        })
+        .to_request();
+    let created: Todo = test::call_and_read_body_json(&app, create_request).await;
+    assert_eq!(created.priority, TodoPriority::High);
+    assert_eq!(created.due_date.as_deref(), Some("2026-04-11"));
+
+    let update_request = test::TestRequest::patch()
+        .uri(&format!("/api/todos/{}", created.id))
+        .set_json(UpdateTodoPayload {
+            title: None,
+            completed: None,
+            priority: Some(TodoPriority::Low),
+            due_date: NullableDateUpdate::Null,
+        })
+        .to_request();
+    let updated: Todo = test::call_and_read_body_json(&app, update_request).await;
+    assert_eq!(updated.priority, TodoPriority::Low);
+    assert_eq!(updated.due_date, None);
+}
+
+#[actix_web::test]
+async fn create_rejects_invalid_due_date_format() {
+    let (_temp_dir, state) = setup_state(None).await;
+    let app = test::init_service(
+        App::new()
+            .app_data(state)
+            .service(web::scope("/api").configure(routes::todos::configure))
+            .configure(routes::static_files::configure),
+    )
+    .await;
+
+    let request = test::TestRequest::post()
+        .uri("/api/todos")
+        .set_json(serde_json::json!({
+            "title": "Bad date",
+            "priority": "medium",
+            "due_date": "2026/04/11"
+        }))
+        .to_request();
+    let response = test::call_service(&app, request).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[actix_web::test]
+async fn list_orders_by_completion_due_date_priority_and_recency() {
+    let (_temp_dir, state) = setup_state(None).await;
+    let app = test::init_service(
+        App::new()
+            .app_data(state)
+            .service(web::scope("/api").configure(routes::todos::configure))
+            .configure(routes::static_files::configure),
+    )
+    .await;
+
+    let backlog_request = test::TestRequest::post()
+        .uri("/api/todos")
+        .set_json(CreateTodoPayload {
+            title: "Backlog".to_owned(),
+            priority: TodoPriority::High,
+            due_date: None,
+        })
+        .to_request();
+    let backlog: Todo = test::call_and_read_body_json(&app, backlog_request).await;
+
+    let later_request = test::TestRequest::post()
+        .uri("/api/todos")
+        .set_json(CreateTodoPayload {
+            title: "Later".to_owned(),
+            priority: TodoPriority::Low,
+            due_date: Some("2026-04-12".to_owned()),
+        })
+        .to_request();
+    let later: Todo = test::call_and_read_body_json(&app, later_request).await;
+
+    let sooner_request = test::TestRequest::post()
+        .uri("/api/todos")
+        .set_json(CreateTodoPayload {
+            title: "Sooner".to_owned(),
+            priority: TodoPriority::Medium,
+            due_date: Some("2026-04-11".to_owned()),
+        })
+        .to_request();
+    let sooner: Todo = test::call_and_read_body_json(&app, sooner_request).await;
+
+    let completed_request = test::TestRequest::post()
+        .uri("/api/todos")
+        .set_json(CreateTodoPayload {
+            title: "Completed".to_owned(),
+            priority: TodoPriority::High,
+            due_date: Some("2026-04-10".to_owned()),
+        })
+        .to_request();
+    let completed: Todo = test::call_and_read_body_json(&app, completed_request).await;
+
+    let mark_completed_request = test::TestRequest::patch()
+        .uri(&format!("/api/todos/{}", completed.id))
+        .set_json(UpdateTodoPayload {
+            title: None,
+            completed: Some(true),
+            priority: None,
+            due_date: NullableDateUpdate::Missing,
+        })
+        .to_request();
+    let _: Todo = test::call_and_read_body_json(&app, mark_completed_request).await;
+
+    let list_request = test::TestRequest::get().uri("/api/todos").to_request();
+    let todos: Vec<Todo> = test::call_and_read_body_json(&app, list_request).await;
+
+    assert_eq!(todos[0].id, sooner.id);
+    assert_eq!(todos[1].id, later.id);
+    assert_eq!(todos[2].id, backlog.id);
+    assert_eq!(todos[3].id, completed.id);
 }

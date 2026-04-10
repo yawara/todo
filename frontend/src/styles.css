@@ -18,7 +18,8 @@ body {
 }
 
 button,
-input {
+input,
+select {
   font: inherit;
 }
 
@@ -71,6 +72,7 @@ button {
 .create-form {
   display: grid;
   gap: 0.9rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   margin-bottom: 1.25rem;
 }
 
@@ -79,12 +81,17 @@ button {
   gap: 0.45rem;
 }
 
+.field-span {
+  grid-column: 1 / -1;
+}
+
 .field-label {
   font-size: 0.95rem;
   color: #4d493f;
 }
 
 .create-form input,
+.create-form select,
 .todo-copy input {
   width: 100%;
   padding: 0.85rem 1rem;
@@ -108,6 +115,15 @@ button {
   gap: 0.75rem;
   flex-wrap: wrap;
   margin-bottom: 1rem;
+}
+
+.ghost {
+  background: #d8ceb9;
+  color: #28241a;
+}
+
+.danger {
+  background: #8f2f34;
 }
 
 .filter {
@@ -169,6 +185,11 @@ button {
   border: 1px solid rgba(31, 30, 25, 0.1);
 }
 
+.todo.overdue {
+  border-color: rgba(143, 47, 52, 0.25);
+  box-shadow: inset 0 0 0 1px rgba(143, 47, 52, 0.08);
+}
+
 .todo.done p {
   text-decoration: line-through;
   color: #6d6a5e;
@@ -177,6 +198,64 @@ button {
 .todo-copy p {
   margin: 0;
   font-size: 1.05rem;
+}
+
+.todo-content,
+.edit-fields {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.todo-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 0.28rem 0.6rem;
+  font-size: 0.82rem;
+  background: rgba(216, 206, 185, 0.72);
+  color: #3a362d;
+}
+
+.badge.priority.high {
+  background: rgba(143, 47, 52, 0.16);
+  color: #7b1f24;
+}
+
+.badge.priority.medium {
+  background: rgba(143, 79, 47, 0.14);
+  color: #71422b;
+}
+
+.badge.priority.low {
+  background: rgba(45, 91, 70, 0.14);
+  color: #214232;
+}
+
+.badge.overdue {
+  background: rgba(143, 47, 52, 0.16);
+  color: #7b1f24;
+}
+
+.badge.due-date {
+  background: rgba(45, 91, 70, 0.12);
+  color: #214232;
+}
+
+.badge.undone {
+  background: rgba(45, 91, 70, 0.14);
+  color: #214232;
+}
+
+.edit-grid {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .toggle {
@@ -196,13 +275,57 @@ button {
   justify-content: flex-end;
 }
 
-.actions .ghost {
-  background: #d8ceb9;
-  color: #28241a;
+.history-panel {
+  margin-bottom: 1rem;
+  padding: 1rem 1.1rem;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.52);
+  border: 1px solid rgba(31, 30, 25, 0.08);
 }
 
-.actions .danger {
-  background: #8f2f34;
+.history-header {
+  display: grid;
+  gap: 0.35rem;
+  margin-bottom: 0.8rem;
+}
+
+.history-header h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.history-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.65rem;
+}
+
+.history-item {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.8rem 0.9rem;
+  border-radius: 14px;
+  background: rgba(247, 240, 223, 0.72);
+}
+
+.history-item p,
+.history-meta {
+  margin: 0;
+}
+
+.history-meta {
+  font-size: 0.85rem;
+  color: #5f5a4d;
+}
+
+.history-actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
 }
 
 .visually-hidden {
@@ -218,6 +341,11 @@ button {
 }
 
 @media (max-width: 640px) {
+  .create-form,
+  .edit-grid {
+    grid-template-columns: 1fr;
+  }
+
   .panel {
     padding: 1rem;
     border-radius: 18px;
