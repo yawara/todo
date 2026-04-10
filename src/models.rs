@@ -21,6 +21,11 @@ pub struct UpdateTodoPayload {
     pub completed: Option<bool>,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct UpdateAllTodosPayload {
+    pub completed: Option<bool>,
+}
+
 #[derive(Debug)]
 pub struct ValidatedCreateTodo {
     pub title: String,
@@ -30,6 +35,11 @@ pub struct ValidatedCreateTodo {
 pub struct ValidatedUpdateTodo {
     pub title: Option<String>,
     pub completed: Option<bool>,
+}
+
+#[derive(Debug)]
+pub struct ValidatedUpdateAllTodos {
+    pub completed: bool,
 }
 
 impl TryFrom<CreateTodoPayload> for ValidatedCreateTodo {
@@ -59,6 +69,18 @@ impl TryFrom<UpdateTodoPayload> for ValidatedUpdateTodo {
             title,
             completed: value.completed,
         })
+    }
+}
+
+impl TryFrom<UpdateAllTodosPayload> for ValidatedUpdateAllTodos {
+    type Error = ValidationError;
+
+    fn try_from(value: UpdateAllTodosPayload) -> Result<Self, Self::Error> {
+        let completed = value.completed.ok_or_else(|| {
+            ValidationError::new("Provide `completed` for the todo collection update.")
+        })?;
+
+        Ok(Self { completed })
     }
 }
 

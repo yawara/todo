@@ -2,7 +2,7 @@ use std::{fs, path::Path};
 
 use sqlx::{SqlitePool, sqlite::SqlitePoolOptions};
 
-use crate::models::{Todo, ValidatedCreateTodo, ValidatedUpdateTodo};
+use crate::models::{Todo, ValidatedCreateTodo, ValidatedUpdateAllTodos, ValidatedUpdateTodo};
 
 pub async fn create_pool(database_url: &str) -> Result<SqlitePool, sqlx::Error> {
     ensure_sqlite_file_exists(database_url).map_err(sqlx::Error::Io)?;
@@ -97,6 +97,37 @@ pub async fn update_todo(
     }
 }
 
+pub async fn update_all_todos(
+    pool: &SqlitePool,
+    input: ValidatedUpdateAllTodos,
+) -> Result<Vec<Todo>, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+
+    sqlx::query(
+        r#"
+        UPDATE todos
+        SET completed = ?1, updated_at = CURRENT_TIMESTAMP
+        "#,
+    )
+    .bind(input.completed)
+    .execute(transaction.as_mut())
+    .await?;
+
+    let todos = sqlx::query_as::<_, Todo>(
+        r#"
+        SELECT id, title, completed, created_at, updated_at
+        FROM todos
+        ORDER BY id DESC
+        "#,
+    )
+    .fetch_all(transaction.as_mut())
+    .await?;
+
+    transaction.commit().await?;
+
+    Ok(todos)
+}
+
 pub async fn delete_todo(pool: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
     let result = sqlx::query(
         r#"
@@ -109,6 +140,19 @@ pub async fn delete_todo(pool: &SqlitePool, id: i64) -> Result<bool, sqlx::Error
     .await?;
 
     Ok(result.rows_affected() == 1)
+}
+
+pub async fn delete_completed_todos(pool: &SqlitePool) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query(
+        r#"
+        DELETE FROM todos
+        WHERE completed = 1
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    Ok(result.rows_affected())
 }
 
 fn ensure_sqlite_file_exists(database_url: &str) -> std::io::Result<()> {

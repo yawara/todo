@@ -52,8 +52,28 @@ export async function updateTodo(
   return parseResponse<Todo>(response);
 }
 
+export async function updateAllTodos(payload: {
+  completed: boolean;
+}): Promise<Todo[]> {
+  const response = await fetch("/api/todos", {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(payload)
+  });
+  return parseResponse<Todo[]>(response);
+}
+
 export async function deleteTodo(id: number): Promise<void> {
   const response = await fetch(`/api/todos/${id}`, {
+    method: "DELETE"
+  });
+  await parseResponse<void>(response);
+}
+
+export async function clearCompletedTodos(): Promise<void> {
+  const response = await fetch("/api/todos/completed", {
     method: "DELETE"
   });
   await parseResponse<void>(response);

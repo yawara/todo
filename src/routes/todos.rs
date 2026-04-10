@@ -6,7 +6,10 @@ use serde::Serialize;
 
 use crate::{
     AppState, db,
-    models::{CreateTodoPayload, UpdateTodoPayload, ValidatedCreateTodo, ValidatedUpdateTodo},
+    models::{
+        CreateTodoPayload, UpdateAllTodosPayload, UpdateTodoPayload, ValidatedCreateTodo,
+        ValidatedUpdateAllTodos, ValidatedUpdateTodo,
+    },
 };
 
 #[derive(Debug, Serialize)]
@@ -19,6 +22,8 @@ pub fn configure(cfg: &mut ServiceConfig) {
         web::scope("/todos")
             .route("", web::get().to(list_todos))
             .route("", web::post().to(create_todo))
+            .route("", web::patch().to(update_all_todos))
+            .route("/completed", web::delete().to(delete_completed_todos))
             .route("/{id}", web::patch().to(update_todo))
             .route("/{id}", web::delete().to(delete_todo)),
     );
@@ -60,10 +65,32 @@ async fn update_todo(
     }
 }
 
+async fn update_all_todos(
+    state: Data<AppState>,
+    payload: Json<UpdateAllTodosPayload>,
+) -> impl Responder {
+    let input = match ValidatedUpdateAllTodos::try_from(payload.into_inner()) {
+        Ok(input) => input,
+        Err(error) => return bad_request(error.message()),
+    };
+
+    match db::update_all_todos(&state.pool, input).await {
+        Ok(todos) => HttpResponse::Ok().json(todos),
+        Err(error) => internal_error(error),
+    }
+}
+
 async fn delete_todo(state: Data<AppState>, id: Path<i64>) -> impl Responder {
     match db::delete_todo(&state.pool, id.into_inner()).await {
         Ok(true) => HttpResponse::NoContent().finish(),
         Ok(false) => not_found("Todo not found."),
+        Err(error) => internal_error(error),
+    }
+}
+
+async fn delete_completed_todos(state: Data<AppState>) -> impl Responder {
+    match db::delete_completed_todos(&state.pool).await {
+        Ok(_) => HttpResponse::NoContent().finish(),
         Err(error) => internal_error(error),
     }
 }

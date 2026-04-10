@@ -4,7 +4,7 @@ use actix_web::{App, body::to_bytes, http::StatusCode, test, web};
 use tempfile::TempDir;
 use todo_app::{
     AppState, config, db,
-    models::{CreateTodoPayload, Todo, UpdateTodoPayload},
+    models::{CreateTodoPayload, Todo, UpdateAllTodosPayload, UpdateTodoPayload},
     routes,
 };
 
@@ -147,6 +147,25 @@ async fn patch_requires_at_least_one_field() {
 }
 
 #[actix_web::test]
+async fn patch_collection_requires_completed_field() {
+    let (_temp_dir, state) = setup_state(None).await;
+    let app = test::init_service(
+        App::new()
+            .app_data(state)
+            .service(web::scope("/api").configure(routes::todos::configure))
+            .configure(routes::static_files::configure),
+    )
+    .await;
+
+    let request = test::TestRequest::patch()
+        .uri("/api/todos")
+        .set_json(serde_json::json!({}))
+        .to_request();
+    let response = test::call_service(&app, request).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[actix_web::test]
 async fn patch_rejects_trimmed_empty_title() {
     let (_temp_dir, state) = setup_state(None).await;
     let app = test::init_service(
@@ -174,6 +193,107 @@ async fn patch_rejects_trimmed_empty_title() {
         .to_request();
     let response = test::call_service(&app, request).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[actix_web::test]
+async fn patch_collection_updates_completion_for_all_todos() {
+    let (_temp_dir, state) = setup_state(None).await;
+    let app = test::init_service(
+        App::new()
+            .app_data(state)
+            .service(web::scope("/api").configure(routes::todos::configure))
+            .configure(routes::static_files::configure),
+    )
+    .await;
+
+    let first_request = test::TestRequest::post()
+        .uri("/api/todos")
+        .set_json(CreateTodoPayload {
+            title: "First".to_owned(),
+        })
+        .to_request();
+    let first: Todo = test::call_and_read_body_json(&app, first_request).await;
+
+    let second_request = test::TestRequest::post()
+        .uri("/api/todos")
+        .set_json(CreateTodoPayload {
+            title: "Second".to_owned(),
+        })
+        .to_request();
+    let second: Todo = test::call_and_read_body_json(&app, second_request).await;
+
+    let complete_all_request = test::TestRequest::patch()
+        .uri("/api/todos")
+        .set_json(UpdateAllTodosPayload {
+            completed: Some(true),
+        })
+        .to_request();
+    let completed_todos: Vec<Todo> =
+        test::call_and_read_body_json(&app, complete_all_request).await;
+    assert_eq!(completed_todos.len(), 2);
+    assert!(completed_todos.iter().all(|todo| todo.completed));
+    assert_eq!(completed_todos[0].id, second.id);
+    assert_eq!(completed_todos[1].id, first.id);
+
+    let activate_all_request = test::TestRequest::patch()
+        .uri("/api/todos")
+        .set_json(UpdateAllTodosPayload {
+            completed: Some(false),
+        })
+        .to_request();
+    let active_todos: Vec<Todo> = test::call_and_read_body_json(&app, activate_all_request).await;
+    assert_eq!(active_todos.len(), 2);
+    assert!(active_todos.iter().all(|todo| !todo.completed));
+}
+
+#[actix_web::test]
+async fn delete_completed_removes_only_completed_todos() {
+    let (_temp_dir, state) = setup_state(None).await;
+    let app = test::init_service(
+        App::new()
+            .app_data(state)
+            .service(web::scope("/api").configure(routes::todos::configure))
+            .configure(routes::static_files::configure),
+    )
+    .await;
+
+    let keep_request = test::TestRequest::post()
+        .uri("/api/todos")
+        .set_json(CreateTodoPayload {
+            title: "Keep active".to_owned(),
+        })
+        .to_request();
+    let keep: Todo = test::call_and_read_body_json(&app, keep_request).await;
+
+    let remove_request = test::TestRequest::post()
+        .uri("/api/todos")
+        .set_json(CreateTodoPayload {
+            title: "Remove completed".to_owned(),
+        })
+        .to_request();
+    let remove: Todo = test::call_and_read_body_json(&app, remove_request).await;
+
+    let mark_completed_request = test::TestRequest::patch()
+        .uri(&format!("/api/todos/{}", remove.id))
+        .set_json(UpdateTodoPayload {
+            title: None,
+            completed: Some(true),
+        })
+        .to_request();
+    let completed: Todo = test::call_and_read_body_json(&app, mark_completed_request).await;
+    assert!(completed.completed);
+
+    let clear_request = test::TestRequest::delete()
+        .uri("/api/todos/completed")
+        .to_request();
+    let clear_response = test::call_service(&app, clear_request).await;
+    assert_eq!(clear_response.status(), StatusCode::NO_CONTENT);
+
+    let list_request = test::TestRequest::get().uri("/api/todos").to_request();
+    let todos: Vec<Todo> = test::call_and_read_body_json(&app, list_request).await;
+    assert_eq!(todos.len(), 1);
+    assert_eq!(todos[0].id, keep.id);
+    assert!(!todos[0].completed);
 }
 
 #[actix_web::test]
